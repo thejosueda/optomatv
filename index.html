@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <title>Reproductor Aleatorio</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #000;
+      overflow: hidden;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    #player {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+    }
+    #startOverlay {
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      background: rgba(0, 0, 0, 0.88);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #startOverlay.hidden {
+      display: none;
+    }
+    #btnStart {
+      background: #fff;
+      color: #000;
+      border: none;
+      border-radius: 14px;
+      padding: 24px 40px;
+      font-size: 24px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    #controls {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      display: flex;
+      gap: 10px;
+      z-index: 20;
+      transition: opacity 0.3s ease;
+    }
+    #controls.collapsed .action-btn {
+      display: none;
+    }
+    #controls.collapsed #btnToggle {
+      opacity: 0.2;
+    }
+    .ctrl-btn {
+      background: rgba(0, 0, 0, 0.78);
+      color: #fff;
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      border-radius: 8px;
+      padding: 12px 18px;
+      font-size: 16px;
+      cursor: pointer;
+      backdrop-filter: blur(6px);
+    }
+    .ctrl-btn:hover {
+      background: rgba(255, 255, 255, 0.22);
+    }
+  </style>
+</head>
+<body>
+  <div id="player"></div>
+
+  <div id="startOverlay">
+    <button id="btnStart">▶ Tocar para iniciar con sonido</button>
+  </div>
+
+  <div id="controls" class="collapsed">
+    <button id="btnMute" class="ctrl-btn action-btn">Silenciar</button>
+    <button id="btnNext" class="ctrl-btn action-btn">Siguiente</button>
+    <button id="btnFull" class="ctrl-btn action-btn">Pantalla completa</button>
+    <button id="btnToggle" class="ctrl-btn" title="Controles">☰</button>
+  </div>
+
+  <script src="https://www.youtube.com/iframe_api"></script>
+  <script>
+    const PLAYLIST_ID = 'PLF1A6C83AD2B27977';
+
+    let player;
+    let queue = [];
+    let currentIndex = 0;
+    let lastPlayedId = null;
+    let consecutiveErrors = 0;
+    let watchdogTimer = null;
+    let hideControlsTimer = null;
+    let playerReady = false;
+    let started = false;
+
+    function shuffle(array) {
+      const arr = [...array];
+      for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+      }
+      if (arr.length > 1 && arr[0] === lastPlayedId) {
+        [arr[0], arr[arr.length - 1]] = [arr[arr.length - 1], arr[0]];
+      }
+      return arr;
+    }
+
+    function playNext() {
+      clearTimeout(watchdogTimer);
+      if (!queue.length) {
+        if (player && player.nextVideo) player.nextVideo();
+        return;
+      }
+      if (currentIndex >= queue.length) {
+        queue = shuffle(queue);
+        currentIndex = 0;
+      }
+      const videoId = queue[currentIndex++];
+      lastPlayedId = videoId;
+      player.unMute();
+      player.setVolume(100);
+      player.loadVideoById(videoId);
+      startWatchdog();
+    }
+
+    function startWatchdog() {
+      clearTimeout(watchdogTimer);
+      watchdogTimer = setTimeout(() => {
+        const state = player && player.getPlayerState ? player.getPlayerState() : -1;
+        if (state !== YT.PlayerState.PLAYING && state !== YT.PlayerState.PAUSED) {
+          playNext();
+        }
+      }, 25000);
+    }
+
+    function onYouTubeIframeAPIReady() {
+      player = new YT.Player('player', {
+        width: '100%',
+        height: '100%',
+        playerVars: {
+          autoplay: 0,
+          mute: 0,
+          controls: 0,
+          rel: 0,
+          modestbranding: 1,
+          iv_load_policy: 3,
+          playsinline: 1,
+          fs: 1,
+          origin: window.location.origin
+        },
+        events: {
+          onReady: onPlayerReady,
+          onStateChange: onPlayerStateChange,
+          onError: onPlayerError
+        }
+      });
+    }
+
+    function onPlayerReady() {
+      playerReady = true;
+      player.cuePlaylist({
+        listType: 'playlist',
+        list: PLAYLIST_ID
+      });
+    }
+
+    function startPlayback() {
+      if (started) return;
+      started = true;
+      document.getElementById('startOverlay').classList.add('hidden');
+      document.documentElement.requestFullscreen().catch(() => {});
+
+      if (!playerReady) return;
+
+      player.unMute();
+      player.setVolume(100);
+
+      if (queue.length > 0) {
+        playNext();
+      } else {
+        const ids = player.getPlaylist();
+        if (ids && ids.length > 0) {
+          queue = shuffle(ids);
+          currentIndex = 0;
+          playNext();
+        } else {
+          player.setLoop(true);
+          player.setShuffle(true);
+          player.playVideo();
+          startWatchdog();
+        }
+      }
+    }
+
+    function onPlayerStateChange(event) {
+      if (event.data === YT.PlayerState.CUED && !queue.length) {
+        const ids = player.getPlaylist();
+        if (ids && ids.length > 0) {
+          queue = shuffle(ids);
+          currentIndex = 0;
+          if (started) playNext();
+        }
+        return;
+      }
+
+      if (!started) return;
+
+      if (event.data === YT.PlayerState.PLAYING) {
+        consecutiveErrors = 0;
+        clearTimeout(watchdogTimer);
+      }
+
+      if (event.data === YT.PlayerState.ENDED) {
+        playNext();
+      }
+    }
+
+    function onPlayerError() {
+      if (!started) return;
+      consecutiveErrors++;
+      const delay = consecutiveErrors >= 5 ? 15000 : 1500;
+      setTimeout(playNext, delay);
+    }
+
+    const controls = document.getElementById('controls');
+    const btnStart = document.getElementById('btnStart');
+    const btnMute = document.getElementById('btnMute');
+    const btnNext = document.getElementById('btnNext');
+    const btnFull = document.getElementById('btnFull');
+    const btnToggle = document.getElementById('btnToggle');
+
+    function resetAutoHide() {
+      controls.classList.remove('collapsed');
+      clearTimeout(hideControlsTimer);
+      hideControlsTimer = setTimeout(() => controls.classList.add('collapsed'), 5000);
+    }
+
+    btnStart.addEventListener('click', startPlayback);
+
+    btnToggle.addEventListener('click', () => {
+      if (controls.classList.contains('collapsed')) {
+        resetAutoHide();
+      } else {
+        controls.classList.add('collapsed');
+        clearTimeout(hideControlsTimer);
+      }
+    });
+
+    btnMute.addEventListener('click', () => {
+      if (player.isMuted()) {
+        player.unMute();
+        player.setVolume(100);
+        btnMute.textContent = 'Silenciar';
+      } else {
+        player.mute();
+        btnMute.textContent = 'Activar sonido';
+      }
+      resetAutoHide();
+    });
+
+    btnNext.addEventListener('click', () => {
+      playNext();
+      resetAutoHide();
+    });
+
+    btnFull.addEventListener('click', () => {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen().catch(() => {});
+        btnFull.textContent = 'Salir';
+      } else {
+        document.exitFullscreen().catch(() => {});
+        btnFull.textContent = 'Pantalla completa';
+      }
+      resetAutoHide();
+    });
+  </script>
+</body>
+</html>
